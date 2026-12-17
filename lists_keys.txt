@@ -1,0 +1,6 @@
+# Clés publiques du miroir signé des listes (sites frauduleux, annuaire ARCEP).
+# ECDSA P-256, SubjectPublicKeyInfo en base 64, une par ligne.
+# Ajoutée par : java tools/SignRules.java listes genkey
+# Clé distincte de rules_keys.txt : la clé du miroir signe automatiquement,
+# elle ne doit pas pouvoir publier de règles anti-arnaque.
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2Eoo8jina/5vruhqIw1NL71UJq2EMX5Y7IHHn+lsiy1HvoLybBxjwks3gVwiUcnw7tDgj2G2lHik/uVYC4lHYw==

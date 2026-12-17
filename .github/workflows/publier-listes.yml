@@ -1,0 +1,43 @@
+# Miroir signé des listes de Sentinelle-J.
+# À copier dans le dépôt miroir sous .github/workflows/publier-listes.yml
+# (voir docs/listes-signees.md). Gratuit pour un dépôt public.
+name: Publier les listes signées
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # toutes les 6 heures, hors de l'heure pile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Recopier, contrôler et signer
+        env:
+          SENTINELLE_LISTS_KEY: ${{ secrets.SENTINELLE_LISTS_KEY }}
+          # Copie déjà publiée : anti-retour, et reprise si une source est en panne.
+          SENTINELLE_LISTS_PREVIOUS: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: java SignRules.java listes build public
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4
