@@ -41,6 +41,13 @@ jobs:
             grep -q '^signature=' regles.txt || { echo "regles.txt n'est pas signé"; exit 1; }
             cp regles.txt public/regles.txt
           fi
+      # Politique de confidentialité (adresse donnée à la Play Console), générée sur le PC
+      # par tools/gen_confidentialite.py et seulement recopiée ici.
+      - name: Joindre la politique de confidentialité
+        run: |
+          if [ -f confidentialite.html ]; then
+            cp confidentialite.html public/confidentialite.html
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
