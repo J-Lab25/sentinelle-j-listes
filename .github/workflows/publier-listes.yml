@@ -6,6 +6,8 @@ name: Publier les listes signées
 on:
   schedule:
     - cron: "17 */6 * * *"   # toutes les 6 heures, hors de l'heure pile
+  push:
+    branches: [main]         # nouvelles règles : en ligne sans attendre le prochain passage
   workflow_dispatch:
 
 permissions:
@@ -31,6 +33,14 @@ jobs:
           # Copie déjà publiée : anti-retour, et reprise si une source est en panne.
           SENTINELLE_LISTS_PREVIOUS: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: java SignRules.java listes build public
+      # Règles anti-arnaque : signées à la main sur le PC de l'éditeur (clé à part,
+      # absente de ce dépôt) et seulement recopiées ici. L'appli vérifie la signature.
+      - name: Joindre les règles signées
+        run: |
+          if [ -f regles.txt ]; then
+            grep -q '^signature=' regles.txt || { echo "regles.txt n'est pas signé"; exit 1; }
+            cp regles.txt public/regles.txt
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public

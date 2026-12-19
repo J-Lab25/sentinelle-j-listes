@@ -1,0 +1,38 @@
+format=sentinelle-j-regles/1
+# Règles anti-arnaque de Sentinelle-J, ajoutées aux règles intégrées à l'app.
+#
+# Avant chaque publication :
+#  1. augmenter la version (date + numéro du jour : AAAAMMJJNN) ;
+#  2. java tools/SignRules.java sign tools/regles/regles.txt regles-signees.txt ;
+#  3. publier regles-signees.txt sous le nom regles.txt, sans le modifier.
+#
+# lure=poids (1 à 40)|raison affichée|reason shown|motif
+#   Le motif s'applique au texte en minuscules et sans accents.
+#   Autorisé : \b, classes [..], alternatives (a|b), ?, intervalles {m,n} avec n <= 80 (3 au plus).
+#   Refusé par l'app : * et +, {n,}, répétition d'un groupe, références arrière.
+# domain=domaine d'arnaque     shortener=raccourcisseur     tld=extension
+# npv=nouvelle série de démarchage décidée par l'ARCEP après la sortie de l'app
+#   (préfixe national de 4 à 6 chiffres, 01 à 05 ou 09 : npv=09451). Elle ne
+#   reclasse qu'un numéro sans catégorie, jamais un service officiel.
+# Un domaine officiel connu de l'app n'est jamais retenu, même listé ici.
+#
+# Sources des campagnes : alertes publiques de Cybermalveillance.gouv.fr et
+# de la Banque de France (2026). Motifs rédigés pour Sentinelle-J.
+
+version=2026121901
+
+# Faux péage ou télépéage impayé (alerte Banque de France, 2026)
+lure=25|Faux avis de péage impayé|Fake unpaid toll notice|\b(peage|telepeage|badge telepeage|flux libre|free ?flow)\b.{0,60}\b(impaye|regularis|non (regle|paye)|majoration|penalite)
+
+# Faux « fichage à la Banque de France » (alerte Banque de France, juin 2026)
+lure=25|Faux fichage Banque de France|Fake Banque de France blacklisting|\b(fichage|fiche|inscription|inscrit)\b.{0,40}\bbanque de france\b|\bbanque de france\b.{0,60}\b(fichage|incident|regularis|interdit bancaire)
+
+# « Oups, mauvais numéro » : prise de contact pour une arnaque sentimentale ou à l'investissement
+lure=20|Message « envoyé par erreur » pour engager la conversation|"Wrong number" opener to start a conversation|\b(oups|desole|pardon|excusez)\b.{0,40}\b(mauvais numero|trompe de numero|erreur de numero|pas le bon numero)
+
+# Faux numéro d'opposition bancaire : le SMS fait rappeler un faux conseiller
+lure=30|Fait rappeler un faux service d'opposition|Makes you call a fake card-blocking line|\b(opposition|faire opposition|bloquer votre carte)\b.{0,60}\b(appele[rz]?|contacte[rz]?|composez|rappele[rz]?)\b.{0,30}\b0[1-9]
+
+# Faux opérateur mobile : ligne suspendue, facture impayée
+lure=20|Fausse coupure de ligne ou facture impayée|Fake line suspension or unpaid bill|\b(ligne|forfait|abonnement|carte sim)\b.{0,40}\b(suspendu|coupe|resilie|desactive)e?s?\b|\bfacture\b.{0,20}\b(impayee|en attente|non reglee|en retard)\b
+signature=MEUCIDnSy+Nft4KwSAAeANi3tIBgpjiSAC3UirhjrqU1IAS2AiEAjcGrs97xAgYN0hyS5F8WWeJoIJLnf34YSgAhD9aQIkw=
