@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -28,11 +29,17 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -184,6 +191,7 @@ public class SignRules {
 
         static final Set<String> ALLOWED_HOSTS = Set.of(
             "malware-filter.gitlab.io", "malware-filter.pages.dev",
+            "hole.cert.pl", "www.ftc.gov",
             "extranet.arcep.fr", "www.data.gouv.fr", "static.data.gouv.fr", "object.files.data.gouv.fr"
         );
 
@@ -263,6 +271,36 @@ public class SignRules {
                 System.out.println(s.name() + " : " + data.length + " octets, " + entry.sha256());
             }
 
+            for (Derived d : DERIVED) {
+                Entry old = previous == null ? null : previous.entries().get(d.name());
+                byte[] data = null;
+                Entry entry = null;
+                if (old == null || now - old.fetchedAt() >= d.refreshAfterS()) {
+                    try {
+                        data = d.maker().make(http);
+                        entry = new Entry(d.name(), d.path(), data.length, sha256(data), now);
+                    } catch (Exception e) {
+                        System.err.println(d.name() + " : " + e.getMessage());
+                    }
+                }
+                if (entry == null && old != null) {
+                    try {
+                        data = download(http, previousBase + old.path(), old.size(), Set.of(URI.create(previousBase).getHost()));
+                        if (data.length == old.size() && sha256(data).equals(old.sha256())) entry = old;
+                    } catch (Exception e) {
+                        System.err.println(d.name() + " : copie publiée illisible : " + e.getMessage());
+                    }
+                }
+                // Liste d'appoint : son absence ne doit pas empêcher de publier les listes principales.
+                if (entry == null) {
+                    System.err.println(d.name() + " : non publiée cette fois.");
+                    continue;
+                }
+                Files.write(out.resolve(d.path()), data);
+                entries.put(d.name(), entry);
+                System.out.println(d.name() + " : " + (data.length - 8) / 8 + " entrées, " + entry.sha256());
+            }
+
             long version = Math.max(now, previous == null ? 0 : previous.version() + 1);
             StringBuilder body = new StringBuilder(HEADER).append('\n')
                 .append("# Copie signée des listes publiques utilisées par Sentinelle-J. Voir LISEZMOI.txt.\n")
@@ -280,6 +318,132 @@ public class SignRules {
                 if (data.length != e.size() || !sha256(data).equals(e.sha256())) fail(e.path() + " ne correspond pas au manifeste.");
             }
             System.out.println("Manifeste " + m.version() + " valide, " + m.entries().size() + " fichiers vérifiés.");
+        }
+
+        // --- Listes de signalements, réduites à des empreintes ---
+
+        interface Maker { byte[] make(HttpClient http) throws Exception; }
+
+        /** [refreshAfterS] : âge à partir duquel la source est relue ; avant, la copie publiée est reprise. */
+        record Derived(String name, String path, long refreshAfterS, Maker maker) {}
+
+        static final List<Derived> DERIVED = List.of(
+            new Derived("cert-polska", "cert-polska.bin", 0, Lists::certPolska),
+            // Un fichier par jour ouvré : relire quatre semaines toutes les 6 heures serait abusif.
+            new Derived("ftc-numeros", "ftc-numeros.bin", 20 * 3600, Lists::ftcNumbers)
+        );
+
+        static byte[] certPolska(HttpClient http) throws Exception {
+            byte[] raw = download(http, "https://hole.cert.pl/domains/v2/domains.txt", 25L << 20, ALLOWED_HOSTS);
+            Set<String> domains = new HashSet<>();
+            for (String line : new String(raw, StandardCharsets.UTF_8).split("\n")) {
+                String d = line.trim().toLowerCase(Locale.ROOT);
+                if (d.indexOf('.') > 0 && !d.contains("..") && DOMAIN.matcher(d).matches()) domains.add(d);
+            }
+            if (domains.size() < 10_000) throw new IOException(domains.size() + " domaines, au moins 10000 attendus");
+            return hashed(domains);
+        }
+
+        static final int FTC_DAYS = 28;
+        static final int FTC_MIN_FILES = 10;
+        /** Mesuré sur 26 fichiers (17/11 au 22/12/2026) : environ 4 000 numéros sur 250 000 signalés. */
+        static final int FTC_MIN_REPORTS = 3, FTC_MIN_DAYS = 2, FTC_MIN_PLACES = 3;
+        static final Pattern US_NUMBER = Pattern.compile("[2-9][0-9]{2}[2-9][0-9]{6}");
+
+        static byte[] ftcNumbers(HttpClient http) throws Exception {
+            FtcTally tally = new FtcTally();
+            LocalDate today = LocalDate.now(ZoneOffset.UTC);
+            int files = 0;
+            for (int back = 0; back < FTC_DAYS; back++) {
+                LocalDate day = today.minusDays(back);
+                try {
+                    byte[] csv = download(http, "https://www.ftc.gov/sites/default/files/DNC_Complaint_Numbers_" + day + ".csv", 20L << 20, ALLOWED_HOSTS);
+                    if (tally.add(day.toString(), new String(csv, StandardCharsets.UTF_8))) files++;
+                } catch (IOException e) {
+                    // Week-ends et jours fériés n'ont pas de fichier.
+                    if (!"HTTP 404".equals(e.getMessage())) System.err.println("ftc " + day + " : " + e.getMessage());
+                }
+                Thread.sleep(500);
+            }
+            if (files < FTC_MIN_FILES) throw new IOException(files + " fichiers lus, au moins " + FTC_MIN_FILES + " attendus");
+            Set<String> kept = tally.kept();
+            if (kept.size() < 200) throw new IOException(kept.size() + " numéros retenus, au moins 200 attendus");
+            return hashed(kept);
+        }
+
+        /**
+         * Un numéro n'est retenu que signalé plusieurs fois, sur plusieurs jours et
+         * depuis plusieurs villes : ni une plainte isolée ni une personne qui
+         * s'acharne ne suffisent à couper la sonnerie de quelqu'un.
+         */
+        static class FtcTally {
+            private static class Seen {
+                int reports;
+                final Set<String> days = new HashSet<>(), places = new HashSet<>();
+            }
+
+            private final Map<String, Seen> numbers = new HashMap<>();
+
+            /** Faux si le fichier n'a pas l'en-tête attendu : mieux vaut s'en passer que lire la mauvaise colonne. */
+            boolean add(String day, String csv) {
+                String[] lines = csv.split("\r?\n");
+                List<String> header = fields(lines[0].replace("\uFEFF", ""));
+                int number = header.indexOf("Company_Phone_Number"), city = header.indexOf("Consumer_City"), state = header.indexOf("Consumer_State");
+                if (number < 0 || city < 0 || state < 0) {
+                    System.err.println("ftc " + day + " : en-tête inconnu");
+                    return false;
+                }
+                for (int i = 1; i < lines.length; i++) {
+                    List<String> f = fields(lines[i]);
+                    if (f.size() != header.size() || !US_NUMBER.matcher(f.get(number)).matches()) continue;
+                    Seen s = numbers.computeIfAbsent("+1" + f.get(number), k -> new Seen());
+                    s.reports++;
+                    s.days.add(day);
+                    String place = (f.get(city) + "|" + f.get(state)).toLowerCase(Locale.ROOT);
+                    if (place.length() > 1) s.places.add(place);
+                }
+                return true;
+            }
+
+            Set<String> kept() {
+                Set<String> out = new HashSet<>();
+                numbers.forEach((n, s) -> {
+                    if (s.reports >= FTC_MIN_REPORTS && s.days.size() >= FTC_MIN_DAYS && s.places.size() >= FTC_MIN_PLACES) out.add(n);
+                });
+                return out;
+            }
+
+            static List<String> fields(String line) {
+                List<String> out = new ArrayList<>();
+                StringBuilder cur = new StringBuilder();
+                boolean quoted = false;
+                for (int i = 0; i < line.length(); i++) {
+                    char c = line.charAt(i);
+                    if (c == '"') {
+                        if (quoted && i + 1 < line.length() && line.charAt(i + 1) == '"') { cur.append('"'); i++; }
+                        else quoted = !quoted;
+                    } else if (c == ',' && !quoted) {
+                        out.add(cur.toString().trim());
+                        cur.setLength(0);
+                    } else cur.append(c);
+                }
+                out.add(cur.toString().trim());
+                return out;
+            }
+        }
+
+        /** Même format que HashedList dans l'app : « SJPF », nombre, empreintes FNV-1a 64 bits triées. */
+        static byte[] hashed(Collection<String> entries) {
+            long[] h = entries.stream().mapToLong(Lists::fnv1a).sorted().distinct().toArray();
+            ByteBuffer out = ByteBuffer.allocate(8 + h.length * 8).putInt(0x534A5046).putInt(h.length);
+            for (long v : h) out.putLong(v);
+            return out.array();
+        }
+
+        static long fnv1a(String s) {
+            long h = 0xcbf29ce484222325L;
+            for (byte b : s.getBytes(StandardCharsets.UTF_8)) h = (h ^ (b & 0xff)) * 0x100000001b3L;
+            return h;
         }
 
         static void check(Source s, byte[] data) throws IOException {
@@ -390,12 +554,12 @@ public class SignRules {
 
         static final String README = """
             Copie signée des listes publiques utilisées par l'application Sentinelle-J.
-            Les fichiers sont recopiés sans modification ; manifeste.txt donne la taille,
+            Les .txt et .csv sont recopiés sans modification ; manifeste.txt donne la taille,
             l'empreinte SHA-256 et la date de prise de chacun, signé par l'éditeur de l'app.
 
             phishing-filter-domains.txt
               Phishing URL Blocklist (malware-filter, https://gitlab.com/malware-filter),
-              compilée à partir d'OpenPhish, PhishTank et phishunt.io.
+              compilée à partir d'OpenPhish, IPThreat et PhishTank.
               Licence CC BY-SA 4.0 : https://creativecommons.org/licenses/by-sa/4.0/
               Cette copie est diffusée sous la même licence.
 
@@ -403,6 +567,16 @@ public class SignRules {
               Source : Arcep, open data de la numérotation (https://extranet.arcep.fr/),
               Licence Ouverte / Open Licence 2.0. Fichiers non modifiés ; la date de
               prise figure dans manifeste.txt.
+
+            cert-polska.bin
+              Empreintes calculées à partir de la Lista Ostrzeżeń du CERT Polska
+              (https://cert.pl/lista-ostrzezen/), libre d'usage et sans garantie.
+              Ni NASK ni le CERT Polska ne sont associés à cette copie.
+
+            ftc-numeros.bin
+              Empreintes des numéros signalés plusieurs fois à la Federal Trade Commission
+              (Do Not Call Reported Calls Data, domaine public). Signalements non vérifiés.
+              La FTC n'est pas associée à cette copie.
             """;
     }
 
