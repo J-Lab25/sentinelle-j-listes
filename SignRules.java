@@ -190,7 +190,6 @@ public class SignRules {
         static final String CA_SHA256 = "d160e2de4e56cb10b66c1cb0adcb79cf93c78dcd9db30c2018220262c04063f9";
 
         static final Set<String> ALLOWED_HOSTS = Set.of(
-            "malware-filter.gitlab.io", "malware-filter.pages.dev",
             "hole.cert.pl", "www.ftc.gov",
             "extranet.arcep.fr", "www.data.gouv.fr", "static.data.gouv.fr", "object.files.data.gouv.fr"
         );
@@ -201,10 +200,6 @@ public class SignRules {
         static final Pattern CSV = Pattern.compile(".*;.*");
 
         static final List<Source> SOURCES = List.of(
-            new Source("phishing", "phishing-filter-domains.txt", List.of(
-                "https://malware-filter.gitlab.io/malware-filter/phishing-filter-domains.txt",
-                "https://malware-filter.pages.dev/phishing-filter-domains.txt"
-            ), 25L << 20, 100, DOMAIN),
             new Source("arcep-operateurs", "identifiants_CE.csv", List.of(
                 "https://extranet.arcep.fr/uploads/identifiants_CE.csv"
             ), 5L << 20, 50, CSV),
@@ -554,14 +549,8 @@ public class SignRules {
 
         static final String README = """
             Copie signée des listes publiques utilisées par l'application Sentinelle-J.
-            Les .txt et .csv sont recopiés sans modification ; manifeste.txt donne la taille,
+            Les .csv sont recopiés sans modification ; manifeste.txt donne la taille,
             l'empreinte SHA-256 et la date de prise de chacun, signé par l'éditeur de l'app.
-
-            phishing-filter-domains.txt
-              Phishing URL Blocklist (malware-filter, https://gitlab.com/malware-filter),
-              compilée à partir d'OpenPhish, IPThreat et PhishTank.
-              Licence CC BY-SA 4.0 : https://creativecommons.org/licenses/by-sa/4.0/
-              Cette copie est diffusée sous la même licence.
 
             identifiants_CE.csv, MAJNUM.csv
               Source : Arcep, open data de la numérotation (https://extranet.arcep.fr/),
